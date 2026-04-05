@@ -1,5 +1,6 @@
 use avian2d::{parry::math::Translation, prelude::*};
 use bevy::{color::palettes::css::RED, prelude::*};
+use std::fs::read_to_string;
 use std::path::PathBuf;
 
 fn main() {
@@ -12,21 +13,38 @@ fn main() {
             PhysicsDebugPlugin::default(),
         ))
         .add_systems(Startup, setup)
-        .add_systems(FixedUpdate, update)
+        .add_systems(FixedUpdate, (update, update_camera))
         .run();
 }
 fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
+    map_query: Query<&Map>,
+    assets_server: Res<AssetServer>,
 ) {
     // Camera is required to see anything!
-    commands.spawn(Camera2d::default());
+    commands.spawn((Camera2d, Transform::from_xyz(500., 500., 0.)));
 
     let mut game: Game = Game {
         entities: [].into(),
         blocks: [].into(),
     };
+    let map = Map::new(0);
+    println!("hello");
+    game.generate_map(&map.expect("map feiled"), assets_server);
+
+    for block in game.blocks.iter() {
+        commands.spawn((
+            Mesh2d(meshes.add(Rectangle::new(20.0, 20.0))),
+            MeshMaterial2d(materials.add(Color::from(RED))),
+            Transform::from_xyz(block.x as f32, block.y as f32, 0.), //.with_scale(Vec3::splat(128.)),
+            BlockComp,
+            CollisionEventsEnabled,
+            RigidBody::Kinematic,
+            Collider::rectangle(20.0, 20.0),
+        ));
+    }
 
     for entity in game.entities {
         if entity.name == "Player" {
@@ -36,19 +54,20 @@ fn setup(
                 Transform::from_xyz(entity.x as f32, entity.y as f32, 0.), //.with_scale(Vec3::splat(128.)),
                 PlayerComp,
                 CollisionEventsEnabled,
-                RigidBody::Kinematic,
+                RigidBody::Dynamic,
+                Collider::rectangle(20.0, 20.0),
+            ));
+        } else {
+            commands.spawn((
+                Mesh2d(meshes.add(Rectangle::new(20.0, 20.0))),
+                MeshMaterial2d(materials.add(Color::from(RED))),
+                Transform::from_xyz(entity.x as f32, entity.y as f32, 0.), //.with_scale(Vec3::splat(128.)),
+                EntityComp,
+                CollisionEventsEnabled,
+                RigidBody::Dynamic,
                 Collider::rectangle(20.0, 20.0),
             ));
         }
-        commands.spawn((
-            Mesh2d(meshes.add(Rectangle::new(20.0, 20.0))),
-            MeshMaterial2d(materials.add(Color::from(RED))),
-            Transform::from_xyz(entity.x as f32, entity.y as f32, 0.), //.with_scale(Vec3::splat(128.)),
-            //entity.name,
-            CollisionEventsEnabled,
-            RigidBody::Kinematic,
-            Collider::rectangle(20.0, 20.0),
-        ));
     }
 }
 
@@ -85,21 +104,23 @@ const WORLD_WIDTH: usize = 2000;
 
 #[derive(Component)]
 struct Map {
-    levels: Vec<PathBuf>,
+    content: &'static str,
 }
 impl Map {
-    fn new() -> Result<Self, std::io::Error> {
-        let folder_path = "src/assets/maps";
+    fn new(level: usize) -> Result<Self, std::io::Error> {
+        println!("this is map::new");
+        let content = match level {
+            1 => include_str!("assets/maps/map_test"),
+            2 => include_str!("assets/maps/map_test"),
+            _ => include_str!("assets/maps/map_test"),
+        };
 
-        let mut levels: Vec<PathBuf> = Vec::new();
-        for f in std::fs::read_dir(folder_path)? {
-            let f = f?.path();
-            levels.push(f);
-        }
-
-        Ok(Self { levels })
+        Ok(Self { content })
     }
 }
+
+#[derive(Component)]
+struct BlockComp;
 
 struct Block {
     name: String,
@@ -127,6 +148,9 @@ impl Block {
         }
     }
 }
+
+#[derive(Component)]
+struct EntityComp;
 
 struct Entity {
     name: String,
@@ -174,63 +198,62 @@ struct Game {
     blocks: Vec<Block>,
 }
 impl Game {
-    fn generate_map(&mut self, map_query: Query<&Map>, assets_server: Res<AssetServer>) {
-        for map in map_query {
-            let level = &map.levels[0];
+    fn generate_map(&mut self, map: &Map, assets_server: Res<AssetServer>) {
+        println!("hello this is map");
 
-            // 1. Join the base path and your PathBuf
-            let full_path = std::path::Path::new("maps").join(level);
-            let map_str = std::fs::read_to_string(full_path).expect("map not found");
-
-            for (y, line) in map_str.split("\n").enumerate().step_by(SIZEBLOCK) {
-                for (x, col) in line.chars().enumerate().step_by(SIZEBLOCK) {
-                    if col == '.' {
-                        continue;
-                    }
-                    if col == 'P' {
-                        let player = Player::new(
-                            Entity::new(
-                                "player".to_string(),
-                                x as isize,
-                                y as isize,
-                                30,
-                                30,
-                                30,
-                                RigidBody::Dynamic,
-                                3,
-                            ),
-                            PlayerState::OnGround,
-                        );
-                        self.entities.push(player.entity)
-                    } else if col == 'x' {
-                        let block = Block::new(
-                            "Block".to_string(),
+        let map = Map::new(1).unwrap();
+        for (idx, line) in map.content.split("\n").enumerate() {
+            let y = idx * SIZEBLOCK;
+            println!("this is the y axses");
+            for (i, col) in line.chars().enumerate() {
+                let x = i * SIZEBLOCK;
+                dbg!(x, col);
+                if col == '.' {
+                    continue;
+                }
+                if col == 'P' {
+                    let player = Player::new(
+                        Entity::new(
+                            "player".to_string(),
                             x as isize,
                             y as isize,
-                            RigidBody::Kinematic,
-                        );
-                        self.blocks.push(block)
-                    } else if col == 'e' {
-                        let enemy = Enemy::new(Entity::new(
-                            "Enemy".to_string(),
-                            x as isize,
-                            y as isize,
-                            35,
+                            30,
                             30,
                             30,
                             RigidBody::Dynamic,
-                            20,
-                        ));
-                        self.entities.push(enemy.entity)
-                    } else if col == 'w' {
-                        let water = Water::new(Block::new(
-                            "Water".to_string(),
-                            x as isize,
-                            y as isize,
-                            RigidBody::Kinematic,
-                        ));
-                        self.blocks.push(water.block)
-                    }
+                            3,
+                        ),
+                        PlayerState::OnGround,
+                    );
+                    self.entities.push(player.entity)
+                } else if col == 'x' {
+                    let block = Block::new(
+                        "Block".to_string(),
+                        x as isize,
+                        y as isize,
+                        RigidBody::Kinematic,
+                    );
+                    self.blocks.push(block)
+                } else if col == 'e' {
+                    let enemy = Enemy::new(Entity::new(
+                        "Enemy".to_string(),
+                        x as isize,
+                        y as isize,
+                        35,
+                        30,
+                        30,
+                        RigidBody::Dynamic,
+                        20,
+                    ));
+                    self.entities.push(enemy.entity)
+                } else if col == 'w' {
+                    let water = Water::new(Block::new(
+                        "Water".to_string(),
+                        x as isize,
+                        y as isize,
+                        RigidBody::Kinematic,
+                    ));
+                    self.blocks.push(water.block)
                 }
             }
         }
